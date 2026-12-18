@@ -69,6 +69,11 @@ class WindowsVisionTests(unittest.TestCase):
         lines = [json.loads(line) for line in proc.stdout.strip().splitlines() if line.strip()]
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[0]["result"]["serverInfo"]["name"], "windows-vision")
+        instructions = lines[0]["result"].get("instructions", "")
+        self.assertIsInstance(instructions, str)
+        self.assertTrue(instructions.strip())
+        for expected in ("list_windows", "capture_window", "capture_screen", "inspect_file_explorer", "read_window_ui"):
+            self.assertIn(expected, instructions)
         tool_names = {t["name"] for t in lines[1]["result"]["tools"]}
         self.assertEqual(
             tool_names,

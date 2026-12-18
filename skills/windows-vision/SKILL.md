@@ -1,9 +1,10 @@
 ---
 name: windows-vision
 description: >-
-  Use only when the user explicitly asks to see, check, or inspect an open Windows
-  application, screen, File Explorer window, or UI element on their desktop, or
-  invokes /windows-vision.
+  Read-only, on-demand inspection of open Windows applications, screens, File Explorer
+  windows, or UI elements. Activate whenever the user asks to see, check, read, or
+  inspect what is on their screen, in a window/browser/app, selected on screen, or open
+  in File Explorer (even without naming windows-vision or MCP), or invokes /windows-vision.
 disable-slash-command: false
 ---
 

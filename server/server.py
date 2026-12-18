@@ -18,6 +18,18 @@ import win32_ops
 
 SUPPORTED_PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "windows-vision", "version": "1.0.0"}
+SERVER_INSTRUCTIONS = (
+    "Read-only, on-demand Windows desktop, window, UI Automation, and File Explorer inspection. "
+    "Use these tools automatically whenever the user asks to see, check, read, or inspect their "
+    "screen, desktop, an open window/application, visible or selected content, or open File Explorer "
+    "folders/files—even if the user does not mention windows-vision or MCP by name. Stay on-demand: "
+    "do not call these tools speculatively when the user is not asking about live desktop state. "
+    "Workflow: (1) For a specific app or window, call list_windows (with query if named) to get hwnd "
+    "and check is_minimized, then call capture_window (and read_window_ui when exact control labels "
+    "or values are needed). (2) For File Explorer paths or selected items, call inspect_file_explorer "
+    "first. (3) For the full desktop or multiple monitors, call capture_screen. (4) If a target "
+    "window is minimized, ask the user to restore it; never steal focus or synthesize input."
+)
 
 READ_ONLY_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -230,6 +242,7 @@ def handle_request(msg: dict[str, Any]) -> dict[str, Any] | None:
                 "protocolVersion": ver,
                 "capabilities": {"tools": {}},
                 "serverInfo": SERVER_INFO,
+                "instructions": SERVER_INSTRUCTIONS,
             }
         elif method == "ping":
             result = {}
