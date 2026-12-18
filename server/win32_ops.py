@@ -44,7 +44,29 @@ SM_CYVIRTUALSCREEN = 79
 SM_CXSCREEN = 0
 SM_CYSCREEN = 1
 SM_CMONITORS = 80
+CURSOR_SHOWING = 0x00000001
+DI_NORMAL = 0x0003
 MAX_SAVED_CAPTURES = 10
+
+# Declare pointer-sized handle argtypes so 64-bit HBITMAP/HCURSOR/HDC never overflow c_int.
+gdi32.GetObjectW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+gdi32.GetObjectW.restype = ctypes.c_int
+gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+gdi32.DeleteObject.restype = wintypes.BOOL
+user32.GetIconInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+user32.GetIconInfo.restype = wintypes.BOOL
+user32.DrawIconEx.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_void_p,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.UINT,
+    ctypes.c_void_p,
+    wintypes.UINT,
+]
+user32.DrawIconEx.restype = wintypes.BOOL
 
 CAPTURE_DIR = Path(os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))) / "Temp" / "windows-vision"
 SESSION_CAPTURE_DIR = CAPTURE_DIR / f"session_{os.getpid()}"
@@ -73,6 +95,37 @@ class BITMAPINFO(ctypes.Structure):
     _fields_ = [
         ("bmiHeader", BITMAPINFOHEADER),
         ("bmiColors", wintypes.DWORD * 3),
+    ]
+
+
+class CURSORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hCursor", ctypes.c_void_p),
+        ("ptScreenPos", wintypes.POINT),
+    ]
+
+
+class ICONINFO(ctypes.Structure):
+    _fields_ = [
+        ("fIcon", wintypes.BOOL),
+        ("xHotspot", wintypes.DWORD),
+        ("yHotspot", wintypes.DWORD),
+        ("hbmMask", wintypes.HBITMAP),
+        ("hbmColor", wintypes.HBITMAP),
+    ]
+
+
+class BITMAP(ctypes.Structure):
+    _fields_ = [
+        ("bmType", wintypes.LONG),
+        ("bmWidth", wintypes.LONG),
+        ("bmHeight", wintypes.LONG),
+        ("bmWidthBytes", wintypes.LONG),
+        ("bmPlanes", wintypes.WORD),
+        ("bmBitsPixel", wintypes.WORD),
+        ("bmBits", ctypes.c_void_p),
     ]
 
 
@@ -333,6 +386,61 @@ def _scaled_size(width: int, height: int, max_width: int) -> tuple[int, int]:
     return width, height
 
 
+def _draw_cursor_on_dc(
+    hdc: int,
+    origin_left: int,
+    origin_top: int,
+    src_width: int,
+    src_height: int,
+    dst_width: int | None = None,
+    dst_height: int | None = None,
+) -> None:
+    """Composite the visible mouse cursor onto a captured DC (strictly read-only)."""
+    ci = CURSORINFO()
+    ci.cbSize = ctypes.sizeof(CURSORINFO)
+    if not user32.GetCursorInfo(ctypes.byref(ci)):
+        return
+    if not (ci.flags & CURSOR_SHOWING) or not ci.hCursor:
+        return
+
+    ii = ICONINFO()
+    if not user32.GetIconInfo(ctypes.c_void_p(ci.hCursor), ctypes.byref(ii)):
+        return
+    try:
+        rel_x = int(ci.ptScreenPos.x) - origin_left - int(ii.xHotspot)
+        rel_y = int(ci.ptScreenPos.y) - origin_top - int(ii.yHotspot)
+        if rel_x >= src_width or rel_y >= src_height or rel_x < -128 or rel_y < -128:
+            return
+
+        dw = dst_width if dst_width is not None else src_width
+        dh = dst_height if dst_height is not None else src_height
+        if dw != src_width or dh != src_height:
+            sx = dw / float(src_width)
+            sy = dh / float(src_height)
+            draw_x = int(round(rel_x * sx))
+            draw_y = int(round(rel_y * sy))
+            bm = BITMAP()
+            hbm = ii.hbmColor if ii.hbmColor else ii.hbmMask
+            if hbm and gdi32.GetObjectW(hbm, ctypes.sizeof(BITMAP), ctypes.byref(bm)):
+                icon_w = int(bm.bmWidth)
+                icon_h = int(bm.bmHeight) if ii.hbmColor else max(1, int(bm.bmHeight) // 2)
+                draw_w = max(1, int(round(icon_w * sx)))
+                draw_h = max(1, int(round(icon_h * sy)))
+            else:
+                draw_w = 0
+                draw_h = 0
+        else:
+            draw_x, draw_y = rel_x, rel_y
+            draw_w, draw_h = 0, 0
+
+        user32.DrawIconEx(hdc, draw_x, draw_y, ctypes.c_void_p(ci.hCursor), draw_w, draw_h, 0, None, DI_NORMAL)
+    finally:
+        if ii.hbmMask:
+            gdi32.DeleteObject(ii.hbmMask)
+        if ii.hbmColor:
+            gdi32.DeleteObject(ii.hbmColor)
+
+
 def _grab_region(left: int, top: int, width: int, height: int, max_width: int = 0) -> Image.Image:
     """Capture a screen rectangle using reusable DIBSection + StretchBlt when scaling."""
     dst_w, dst_h = _scaled_size(width, height, max_width)
@@ -351,12 +459,20 @@ def _grab_region(left: int, top: int, width: int, height: int, max_width: int = 
                 else:
                     ok = gdi32.BitBlt(hdc_mem, 0, 0, width, height, hdc_screen, left, top, SRCCOPY)
                 if ok:
+                    _draw_cursor_on_dc(hdc_mem, left, top, width, height, dst_w, dst_h)
                     return Image.frombuffer("RGB", (dst_w, dst_h), buf, "raw", "BGRX", 0, 1)
 
     return ImageGrab.grab(bbox=(left, top, left + width, top + height), all_screens=True)
 
 
-def _capture_with_print_window(hwnd: int, width: int, height: int, max_width: int = 0) -> Image.Image | None:
+def _capture_with_print_window(
+    hwnd: int,
+    width: int,
+    height: int,
+    max_width: int = 0,
+    origin_left: int | None = None,
+    origin_top: int | None = None,
+) -> Image.Image | None:
     """Capture a window off-screen via PrintWindow into reusable DIBSection without changing focus."""
     hwnd_obj = wintypes.HWND(hwnd)
     dst_w, dst_h = _scaled_size(width, height, max_width)
@@ -386,9 +502,15 @@ def _capture_with_print_window(hwnd: int, width: int, height: int, max_width: in
                 full_img = Image.frombuffer("RGB", (width, height), src_buf, "raw", "BGRX", 0, 1)
                 if full_img.getbbox() is None:
                     return None
+                if origin_left is not None and origin_top is not None:
+                    _draw_cursor_on_dc(hdc_src, origin_left, origin_top, width, height)
+                    full_img = Image.frombuffer("RGB", (width, height), src_buf, "raw", "BGRX", 0, 1)
                 if dst_w != width or dst_h != height:
                     return full_img.resize((dst_w, dst_h), Image.Resampling.BILINEAR)
                 return full_img
+
+            if origin_left is not None and origin_top is not None:
+                _draw_cursor_on_dc(hdc_src, origin_left, origin_top, width, height)
 
             if dst_w != width or dst_h != height:
                 dst_surf = _DST_DIB.ensure(hdc_ref, dst_w, dst_h)
@@ -489,7 +611,14 @@ def capture_window(
         raise ValueError(f"Window '{win['title']}' has empty bounds: {bounds}.")
 
     method = "PrintWindow"
-    img = _capture_with_print_window(win["hwnd"], bounds["width"], bounds["height"], max_width=max_width)
+    img = _capture_with_print_window(
+        win["hwnd"],
+        bounds["width"],
+        bounds["height"],
+        max_width=max_width,
+        origin_left=bounds["left"],
+        origin_top=bounds["top"],
+    )
     if img is None:
         method = "BitBlt"
         img = _grab_region(bounds["left"], bounds["top"], bounds["width"], bounds["height"], max_width=max_width)
