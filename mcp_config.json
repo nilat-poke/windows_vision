@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "windows-vision": {
+      "command": "python",
+      "args": [
+        "-u",
+        "C:\\Users\\nilatpal\\code_pj\\windows_vision\\server\\server.py"
+      ],
+      "env": {
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}
