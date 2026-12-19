@@ -1,20 +1,20 @@
 ---
 name: windows-vision
 description: >-
-  Read-only, on-demand inspection of open Windows applications, screens, File Explorer
-  windows, or UI elements. Activate whenever the user asks to see, check, read, or
-  inspect what is on their screen, in a window/browser/app, selected on screen, or open
-  in File Explorer (even without naming windows-vision or MCP), or invokes /windows-vision.
+  Read-only inspection of open Windows applications, screens, File Explorer windows,
+  or UI elements. Only activate when the user invokes /windows-vision (or /see);
+  once activated in a conversation, keep using it for live desktop requests in that
+  conversation without requiring the slash command again.
 disable-slash-command: false
 ---
 
-# Windows Vision (Read-Only, On-Demand)
+# Windows Vision (Read-Only, Session-Activated)
 
 Inspect live Windows applications safely using the `windows-vision` MCP tools.
 
 ## Rules
 
-1. **On-Demand Only**: Never invoke `windows-vision` tools speculatively or in the background; only call them when the user asks (or runs `/windows-vision` or `/see`).
+1. **Slash-Command Activation**: Stay inactive until the user invokes `/windows-vision` or `/see` in the current conversation. Once invoked, stay active for the rest of that conversation whenever the user refers to live desktop state.
 2. **Strictly Read-Only**: Do not attempt to click, type, restore minimized windows, or steal focus.
 
 ## Slash Command Usage (`/windows-vision [target]`)
