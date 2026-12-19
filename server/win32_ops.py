@@ -565,7 +565,7 @@ def cleanup_session_captures() -> int:
 atexit.register(cleanup_session_captures)
 
 
-def _encode_and_save(img: Image.Image, prefix: str, max_width: int, quality: int = 85) -> dict[str, Any]:
+def _encode_and_save(img: Image.Image, prefix: str, max_width: int, quality: int = 75) -> dict[str, Any]:
     """Resize if wider than max_width, save session-scoped JPEG, and return base64 + metadata."""
     global _SESSION_DIR_CREATED, _CAPTURE_SEQ
     rgb = img if img.mode == "RGB" else img.convert("RGB")
@@ -597,7 +597,7 @@ def _encode_and_save(img: Image.Image, prefix: str, max_width: int, quality: int
 def capture_window(
     hwnd: int | None = None,
     title_query: str | None = None,
-    max_width: int = 1600,
+    max_width: int = 1280,
 ) -> dict[str, Any]:
     """Capture a visible non-minimized window without changing foreground focus."""
     win = resolve_window(hwnd=hwnd, title_query=title_query)
@@ -654,7 +654,7 @@ def list_monitors() -> list[dict[str, int]]:
     return monitors
 
 
-def capture_screen(monitor_index: int | None = None, max_width: int = 1920) -> dict[str, Any]:
+def capture_screen(monitor_index: int | None = None, max_width: int = 1440) -> dict[str, Any]:
     """Capture all screens or a specific monitor index without changing window state."""
     if monitor_index is None:
         monitor_count = int(user32.GetSystemMetrics(SM_CMONITORS)) or 1
@@ -686,4 +686,4 @@ def capture_screen(monitor_index: int | None = None, max_width: int = 1920) -> d
 
 
 # Pre-warm Pillow's JPEG encoder so the first capture call pays zero codec-init penalty.
-Image.new("RGB", (1, 1)).save(io.BytesIO(), format="JPEG", quality=85)
+Image.new("RGB", (1, 1)).save(io.BytesIO(), format="JPEG", quality=75)

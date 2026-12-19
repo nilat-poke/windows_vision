@@ -19,16 +19,16 @@ import win32_ops
 SUPPORTED_PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "windows-vision", "version": "1.0.0"}
 SERVER_INSTRUCTIONS = (
-    "Read-only, on-demand Windows desktop, window, UI Automation, and File Explorer inspection. "
-    "Use these tools automatically whenever the user asks to see, check, read, or inspect their "
-    "screen, desktop, an open window/application, visible or selected content, or open File Explorer "
-    "folders/files—even if the user does not mention windows-vision or MCP by name. Stay on-demand: "
-    "do not call these tools speculatively when the user is not asking about live desktop state. "
-    "Workflow: (1) For a specific app or window, call list_windows (with query if named) to get hwnd "
-    "and check is_minimized, then call capture_window (and read_window_ui when exact control labels "
-    "or values are needed). (2) For File Explorer paths or selected items, call inspect_file_explorer "
-    "first. (3) For the full desktop or multiple monitors, call capture_screen. (4) If a target "
-    "window is minimized, ask the user to restore it; never steal focus or synthesize input."
+    "Read-only Windows desktop, window, UI Automation, and File Explorer inspection. "
+    "Stay inactive until /windows-vision, /see, or a windows-vision tool is used once in the conversation; "
+    "once unlocked, proactively invoke these tools on any explicit or implicit live desktop request "
+    "without waiting for another explicit tool call. "
+    "Workflow: (1) For a named app or window, call inspect_window or capture_window directly "
+    "with title_query (or read_window_ui for text-only queries) instead of calling list_windows first. "
+    "(2) For File Explorer paths or selected items, call inspect_file_explorer. "
+    "(3) For the full desktop or multiple monitors, call capture_screen. "
+    "(4) If a target window is minimized or not found, report it clearly without falling back "
+    "to full-screen capture; never steal focus or synthesize input."
 )
 
 READ_ONLY_ANNOTATIONS = {
@@ -80,7 +80,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "max_width": {
                     "type": "integer",
-                    "description": "Maximum image width in pixels (default 1600).",
+                    "description": "Maximum image width in pixels (default 1280).",
                     "minimum": 200,
                     "maximum": 3840,
                 },
@@ -105,7 +105,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "max_width": {
                     "type": "integer",
-                    "description": "Maximum image width in pixels (default 1920).",
+                    "description": "Maximum image width in pixels (default 1440).",
                     "minimum": 200,
                     "maximum": 3840,
                 },
@@ -161,6 +161,54 @@ TOOLS: list[dict[str, Any]] = [
         },
         "annotations": READ_ONLY_ANNOTATIONS,
     },
+    {
+        "name": "inspect_window",
+        "description": (
+            "Inspect a visible non-minimized window by hwnd or title_query in a single call, "
+            "returning a JPEG screenshot, UI Automation elements, or both. Strictly read-only."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "hwnd": {
+                    "type": "integer",
+                    "description": "Target window handle from list_windows.",
+                },
+                "title_query": {
+                    "type": "string",
+                    "description": "Case-insensitive window title or process substring (used if hwnd is omitted).",
+                },
+                "include_image": {
+                    "type": "boolean",
+                    "description": "Include JPEG screenshot (default true).",
+                },
+                "include_ui": {
+                    "type": "boolean",
+                    "description": "Include UI Automation elements (default false).",
+                },
+                "max_width": {
+                    "type": "integer",
+                    "description": "Maximum image width in pixels (default 1280).",
+                    "minimum": 200,
+                    "maximum": 3840,
+                },
+                "max_depth": {
+                    "type": "integer",
+                    "description": "Maximum UI tree depth when include_ui is true (1-10, default 4).",
+                    "minimum": 1,
+                    "maximum": 10,
+                },
+                "max_nodes": {
+                    "type": "integer",
+                    "description": "Maximum UI elements when include_ui is true (1-400, default 120).",
+                    "minimum": 1,
+                    "maximum": 400,
+                },
+            },
+            "additionalProperties": False,
+        },
+        "annotations": READ_ONLY_ANNOTATIONS,
+    },
 ]
 
 
@@ -195,16 +243,51 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         capture = win32_ops.capture_window(
             hwnd=args.get("hwnd"),
             title_query=args.get("title_query"),
-            max_width=int(args.get("max_width", 1600)),
+            max_width=int(args.get("max_width", 1280)),
         )
         return _image_and_meta_result(capture)
 
     if name == "capture_screen":
         capture = win32_ops.capture_screen(
             monitor_index=args.get("monitor_index"),
-            max_width=int(args.get("max_width", 1920)),
+            max_width=int(args.get("max_width", 1440)),
         )
         return _image_and_meta_result(capture)
+
+    if name == "inspect_window":
+        include_image = bool(args.get("include_image", True))
+        include_ui = bool(args.get("include_ui", False))
+        if not include_image and not include_ui:
+            raise ValueError("At least one of include_image or include_ui must be true.")
+
+        win = win32_ops.resolve_window(
+            hwnd=args.get("hwnd"),
+            title_query=args.get("title_query"),
+        )
+        payload: dict[str, Any] = {"window": win}
+        content: list[dict[str, Any]] = []
+
+        if include_image:
+            capture = win32_ops.capture_window(
+                hwnd=win["hwnd"],
+                max_width=int(args.get("max_width", 1280)),
+            )
+            b64 = capture.pop("base64_jpeg")
+            capture.pop("window", None)
+            payload.update(capture)
+            content.append({"type": "image", "data": b64, "mimeType": "image/jpeg"})
+
+        if include_ui:
+            nodes = ps_ops.read_window_ui(
+                hwnd=win["hwnd"],
+                max_depth=int(args.get("max_depth", 4)),
+                max_nodes=int(args.get("max_nodes", 120)),
+            )
+            payload["node_count"] = len(nodes)
+            payload["elements"] = nodes
+
+        content.append({"type": "text", "text": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))})
+        return {"content": content, "isError": False}
 
     if name == "inspect_file_explorer":
         windows = ps_ops.inspect_file_explorer()

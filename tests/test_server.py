@@ -17,6 +17,7 @@ if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
 import ps_ops  # noqa: E402
+import server  # noqa: E402
 import win32_ops  # noqa: E402
 
 
@@ -72,7 +73,7 @@ class WindowsVisionTests(unittest.TestCase):
         instructions = lines[0]["result"].get("instructions", "")
         self.assertIsInstance(instructions, str)
         self.assertTrue(instructions.strip())
-        for expected in ("list_windows", "capture_window", "capture_screen", "inspect_file_explorer", "read_window_ui"):
+        for expected in ("list_windows", "capture_window", "capture_screen", "inspect_file_explorer", "read_window_ui", "inspect_window"):
             self.assertIn(expected, instructions)
         tool_names = {t["name"] for t in lines[1]["result"]["tools"]}
         self.assertEqual(
@@ -83,6 +84,7 @@ class WindowsVisionTests(unittest.TestCase):
                 "capture_screen",
                 "inspect_file_explorer",
                 "read_window_ui",
+                "inspect_window",
             },
         )
         for tool in lines[1]["result"]["tools"]:
@@ -189,6 +191,17 @@ class WindowsVisionTests(unittest.TestCase):
             self.assertGreater(len(nodes), 0)
             self.assertEqual(nodes[0]["control_type"], "Window")
             self.assertEqual(nodes[0]["name"], "WindowsVisionTestWin")
+
+            combined = server.call_tool(
+                "inspect_window",
+                {"title_query": "WindowsVisionTestWin", "include_image": True, "include_ui": True, "max_width": 240},
+            )
+            self.assertFalse(combined["isError"])
+            self.assertEqual(combined["content"][0]["type"], "image")
+            combined_meta = json.loads(combined["content"][1]["text"])
+            self.assertEqual(combined_meta["window"]["hwnd"], hwnd)
+            self.assertGreater(combined_meta["node_count"], 0)
+            self.assertTrue(Path(combined_meta["image_path"]).is_file())
         finally:
             tk_proc.terminate()
             tk_proc.wait(timeout=5)
@@ -243,6 +256,14 @@ class WindowsVisionTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertFalse(saved_path.exists(), "Screenshot should be auto-deleted after session ends")
         self.assertFalse(saved_path.parent.exists(), "Session temp directory should be removed after session ends")
+
+    def test_inspect_window_requires_output_and_defaults(self) -> None:
+        with self.assertRaises(ValueError):
+            server.call_tool("inspect_window", {"include_image": False, "include_ui": False})
+        tools_by_name = {t["name"]: t for t in server.TOOLS}
+        self.assertIn("1280", tools_by_name["capture_window"]["inputSchema"]["properties"]["max_width"]["description"])
+        self.assertIn("1440", tools_by_name["capture_screen"]["inputSchema"]["properties"]["max_width"]["description"])
+        self.assertIn("1280", tools_by_name["inspect_window"]["inputSchema"]["properties"]["max_width"]["description"])
 
 
 if __name__ == "__main__":

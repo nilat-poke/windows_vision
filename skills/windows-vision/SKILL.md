@@ -14,7 +14,7 @@ Inspect live Windows applications safely using the `windows-vision` MCP tools.
 
 ## Rules
 
-1. **Slash-Command Activation**: Stay inactive until the user invokes `/windows-vision` or `/see` in the current conversation. Once invoked, stay active for the rest of that conversation whenever the user refers to live desktop state.
+1. **Slash-Command Activation**: Stay inactive until `/windows-vision`, `/see`, or a `windows-vision` tool is invoked once in the current conversation. Once unlocked, proactively call `windows-vision` on any live desktop/screen/window/error reference for the rest of the conversation without waiting for an explicit tool call.
 2. **Strictly Read-Only**: Do not attempt to click, type, restore minimized windows, or steal focus.
 
 ## Slash Command Usage (`/windows-vision [target]`)
@@ -22,18 +22,16 @@ Inspect live Windows applications safely using the `windows-vision` MCP tools.
 - `/windows-vision` (no target): Call `list_windows` and summarize open windows (or inspect the active window if the user asked about what's on screen).
 - `/windows-vision screen`: Call `capture_screen`.
 - `/windows-vision explorer`: Call `inspect_file_explorer`.
-- `/windows-vision <app>`: Call `list_windows` with `query="<app>"`, then `capture_window` (and `read_window_ui` if text/controls are needed).
+- `/windows-vision <app>`: Call `capture_window(title_query="<app>")` directly (or `inspect_window(title_query="<app>", include_image=true, include_ui=true)` if UI text/controls are also needed).
 
 ## Workflow
 
 1. **File Explorer questions** (e.g., open folders or selected files):
-   - Call `inspect_file_explorer` first to read open Explorer paths and selected items.
-   - Only call `capture_window` if the visual layout itself matters.
+   - Call `inspect_file_explorer()` first; only call `capture_window` if the visual layout itself matters.
 2. **Specific application window** (e.g., Excalidraw, IDE, browser, terminal):
-   - Call `list_windows` (with an optional `query`) to locate the matching `hwnd` and verify it is not minimized.
-   - Call `capture_window` with that `hwnd` (or `title_query`) to inspect visual content.
-   - If `capture_window` notes the window is minimized, ask the user to restore it rather than changing window state.
+   - Call `capture_window(title_query="<app>")` or `inspect_window(title_query="<app>")` directly in one step without calling `list_windows` first.
+   - If the window is minimized or not found, report it clearly without falling back to `capture_screen` or asking the user to pick from a list.
 3. **Exact UI text or control labels**:
-   - Call `read_window_ui` with the `hwnd` or `title_query` to inspect visible UI Automation elements.
+   - Call `read_window_ui(title_query="<app>")` first for a fast text-only response; only capture a screenshot if UI nodes are empty or sparse.
 4. **Full desktop / multi-window context**:
    - Call `capture_screen` only when the user asks about the whole screen or multiple overlapping windows.
